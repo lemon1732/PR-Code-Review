@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import auto, Enum
+from pathlib import Path
 
 from pr_review.github_client import GitHubClient
 from pr_review.models import FileDiff, PRInfo
@@ -91,3 +92,18 @@ async def fetch_file_contexts(
         except Exception:
             contexts[f.path] = ""
     return contexts
+
+
+def group_files_by_directory(files: list[FileDiff]) -> list[list[FileDiff]]:
+    """Group files by their parent directory.
+
+    Files in the same directory are likely related, so they should be
+    reviewed together in Phase 1 to preserve cross-file context.
+    """
+    groups: dict[str, list[FileDiff]] = {}
+    for f in files:
+        dir_name = str(Path(f.path).parent) if Path(f.path).parent != Path(".") else "__root__"
+        if dir_name not in groups:
+            groups[dir_name] = []
+        groups[dir_name].append(f)
+    return list(groups.values())

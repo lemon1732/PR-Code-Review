@@ -1,6 +1,7 @@
 from pr_review.context import (
     estimate_token_count,
     decide_strategy,
+    group_files_by_directory,
     ReviewStrategy,
     truncate_context,
 )
@@ -46,7 +47,7 @@ def test_decide_strategy_single_pass():
 
 
 def test_decide_strategy_per_file():
-    """Large total context should trigger PER_FILE."""
+    """Large total context should trigger TWO_PHASE."""
     f = FileDiff(
         path="big.py", status="modified",
         additions=1, deletions=0,
@@ -56,3 +57,16 @@ def test_decide_strategy_per_file():
     huge_content = "x" * (500_000)  # 500K chars ≈ 125K tokens
     strategy = decide_strategy([f], {"big.py": huge_content})
     assert strategy == ReviewStrategy.TWO_PHASE
+
+
+def test_group_files_by_directory():
+    files = [
+        FileDiff(path="auth/login.py", status="added", additions=10, deletions=0, diff="@@ +1 @@", contents_url=""),
+        FileDiff(path="auth/signup.py", status="modified", additions=5, deletions=0, diff="@@ -1 +1 @@", contents_url=""),
+        FileDiff(path="config/settings.py", status="modified", additions=3, deletions=0, diff="@@ -1 +1 @@", contents_url=""),
+        FileDiff(path="README.md", status="added", additions=1, deletions=0, diff="@@ +1 @@", contents_url=""),
+    ]
+    groups = group_files_by_directory(files)
+    assert len(groups) == 3  # auth/, config/, __root__
+    auth_group = [g for g in groups if any("auth" in f.path for f in g)]
+    assert len(auth_group[0]) == 2  # login.py + signup.py

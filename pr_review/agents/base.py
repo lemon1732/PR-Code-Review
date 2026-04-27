@@ -74,40 +74,33 @@ class BaseAgent:
         raw = await self.client.chat_completion(messages)
         return self.parse_result(raw)
 
-    async def review_single_file(
-        self,
-        file: FileDiff,
-        file_content: str,
-        project_context: str = "",
-    ) -> AgentResult:
-        """Phase 1: review a single file independently."""
-        file_contexts = {file.path: file_content}
-        messages = [
-            {"role": "system", "content": self.build_system_prompt(project_context)},
-            {"role": "user", "content": self.build_user_prompt([file], file_contexts, ReviewStrategy.SINGLE_PASS)},
-        ]
-        raw = await self.client.chat_completion(messages)
-        return self.parse_result(raw)
-
     async def review_cross_file(
         self,
         files: list[FileDiff],
         file_contexts: dict[str, str],
         phase1_summary: str,
+        critical_contexts: dict[str, str] | None = None,
         project_context: str = "",
     ) -> AgentResult:
         """Phase 2: cross-file consistency check based on diffs and phase 1 results."""
-        parts = ["## Diffs Overview (all files, full context omitted)\n"]
+        parts = ["## Diffs Overview (all files)\n"]
         for f in files:
             parts.append(f"### {f.path} ({f.status})\n")
             if f.diff:
                 parts.append(f"```diff\n{f.diff}\n```\n")
 
+        # Add full context for critical files only
+        if critical_contexts:
+            parts.append("\n## Full Context of Critical Files\n")
+            for path, content in critical_contexts.items():
+                if content:
+                    parts.append(f"### {path}\n```\n{content}\n```\n")
+
         parts.append(f"\n## Phase 1 Findings\n{phase1_summary}")
 
         parts.append(
             "\n## 跨文件审查要求\n"
-            "以上是所有文件的 diff 摘要以及 Phase 1 的逐文件审查结果。\n"
+            "以上是所有文件的 diff、关键文件的完整上下文、以及 Phase 1 的审查结果。\n"
             "请重点检查跨文件的关联问题：\n"
             "- 函数调用链中参数类型或数量是否匹配\n"
             "- 接口变更是否所有调用方都已更新\n"

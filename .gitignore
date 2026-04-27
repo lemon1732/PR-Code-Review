@@ -19,6 +19,10 @@ env/
 # Environment
 .env
 
+# Internal tools / planning docs
+.claude/
+docs/
+
 # Testing
 .coverage
 htmlcov/

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
+
+import click
 
 from pr_review.agents import SecurityAgent, LogicAgent, StyleAgent
 from pr_review.agents.base import BaseAgent
@@ -13,6 +16,8 @@ from pr_review.context import (
 )
 from pr_review.github_client import GitHubClient, parse_pr_url
 from pr_review.models import AgentResult, FileDiff, PRInfo, ReviewComment, ReviewDraft
+
+AGENT_NAMES = {"security": "安全审查", "logic": "逻辑审查", "style": "风格审查"}
 
 
 def _deduplicate(comments: list[ReviewComment]) -> list[ReviewComment]:
@@ -42,18 +47,18 @@ def _filter_info_comments(comments: list[ReviewComment], verbose: bool) -> list[
 
 def _build_review_body(results: list[AgentResult]) -> str:
     """Build a markdown summary body from all agent results."""
-    sections = ["## PR Code Review\n"]
-    all_comments: list[ReviewComment] = []
+    sections = ["## PR 代码审查报告\n"]
     worst_grade = "approved"
+    grade_labels = {"approved": "通过", "needs-fix": "需修复", "needs-discussion": "需讨论"}
 
     for result in results:
         grade_icon = {"approved": "✅", "needs-fix": "⚠️", "needs-discussion": "💬"}
         icon = grade_icon.get(result.grade, "❓")
-        sections.append(f"### {icon} {result.agent.title()} Review")
-        sections.append(f"**Grade:** {result.grade}")
-        sections.append(f"**Summary:** {result.summary}")
+        name = AGENT_NAMES.get(result.agent, result.agent.title())
+        sections.append(f"### {icon} {name}")
+        sections.append(f"**评级：** {grade_labels.get(result.grade, result.grade)}")
+        sections.append(f"**总结：** {result.summary}")
         sections.append("")
-        all_comments.extend(result.comments)
 
         if result.grade == "needs-fix":
             worst_grade = "needs-fix"
@@ -61,7 +66,7 @@ def _build_review_body(results: list[AgentResult]) -> str:
             worst_grade = "needs-discussion"
 
     sections.append("---")
-    sections.append(f"**Overall: {worst_grade}**")
+    sections.append(f"**总体：{grade_labels.get(worst_grade, worst_grade)}**")
     return "\n".join(sections)
 
 
@@ -86,55 +91,65 @@ async def run_review(
     dry_run: bool = False,
     verbose: bool = False,
 ) -> dict[str, Any]:
-    """Main entry point: run full PR review pipeline."""
     if agents is None:
         agents = ["security", "logic", "style"]
 
-    # Parse PR URL
+    click.echo("🔍 解析 PR 链接...")
     owner, repo, pull_number = parse_pr_url(pr_url)
+    click.echo(f"   仓库: {owner}/{repo}  PR: #{pull_number}")
 
-    # Init clients
+    click.echo("📡 连接 GitHub API...")
     gh = GitHubClient()
     project_config = ProjectContextConfig()
 
-    # Fetch PR data
+    click.echo("📥 拉取 PR 信息...")
     pr_info = await gh.get_pr_info(owner, repo, pull_number)
-    files = await gh.get_pr_files(owner, repo, pull_number)
-    if not files:
-        return {"status": "skipped", "reason": "PR has no file changes"}
+    click.echo(f"   标题: {pr_info.title}")
+    click.echo(f"   作者: {pr_info.author}")
 
-    # Fetch file contexts
+    click.echo("📄 拉取变更文件列表...")
+    files = await gh.get_pr_files(owner, repo, pull_number)
+    click.echo(f"   共 {len(files)} 个文件变更")
+    if not files:
+        return {"status": "skipped", "reason": "PR 没有文件变更"}
+
+    click.echo("📖 拉取文件完整上下文...")
     file_contexts = await fetch_file_contexts(gh, pr_info, files)
 
-    # Decide strategy
     strategy = decide_strategy(files, file_contexts)
+    strategy_labels = {ReviewStrategy.SINGLE_PASS: "单次全量", ReviewStrategy.PER_FILE: "逐文件", ReviewStrategy.TWO_PHASE: "两阶段"}
+    click.echo(f"📐 审查策略: {strategy_labels.get(strategy, str(strategy))}")
 
-    # Build project context string
     project_context = project_config.system_prompt_suffix if not project_config.is_empty else ""
+    if project_context:
+        click.echo("📁 已加载项目上下文配置")
 
-    # Select agents
     agent_map: dict[str, BaseAgent] = {
         "security": SecurityAgent(),
         "logic": LogicAgent(),
         "style": StyleAgent(),
     }
     selected: list[BaseAgent] = [agent_map[name] for name in agents if name in agent_map]
+    agent_names_cn = [AGENT_NAMES.get(a.name, a.name) for a in selected]
+    click.echo(f"🤖 启动 Agent: {' / '.join(agent_names_cn)}")
 
-    # Run agents in parallel
+    start = time.time()
     tasks = [
         agent.review(files, file_contexts, strategy, project_context)
         for agent in selected
     ]
     results: list[AgentResult] = await asyncio.gather(*tasks, return_exceptions=True)
+    elapsed = time.time() - start
 
-    # Handle agent failures
     final_results: list[AgentResult] = []
     for i, r in enumerate(results):
         if isinstance(r, Exception):
+            name = AGENT_NAMES.get(selected[i].name, selected[i].name)
+            click.echo(f"   ⚠️ {name} 执行失败: {r}")
             final_results.append(
                 AgentResult(
                     agent=selected[i].name if i < len(selected) else "unknown",
-                    summary=f"Agent failed: {r}",
+                    summary=f"Agent 执行失败: {r}",
                     grade="needs-discussion",
                     comments=[],
                 )
@@ -142,7 +157,6 @@ async def run_review(
         else:
             final_results.append(r)
 
-    # Deduplicate, sort, filter
     all_comments: list[ReviewComment] = []
     for result in final_results:
         all_comments.extend(result.comments)
@@ -151,7 +165,6 @@ async def run_review(
     all_comments = _sort_comments(all_comments)
     all_comments = _filter_info_comments(all_comments, verbose)
 
-    # Build review draft
     review_body = _build_review_body(final_results)
     github_comments = _build_github_comments(all_comments)
 
@@ -160,6 +173,9 @@ async def run_review(
         event=action,
         comments=github_comments,
     )
+
+    click.echo(f"⏱️  审查完成，耗时 {elapsed:.1f} 秒")
+    click.echo(f"📊 共发现 {len(all_comments)} 个问题")
 
     if dry_run:
         return {
@@ -170,8 +186,9 @@ async def run_review(
             "agent_results": [r.model_dump() for r in final_results],
         }
 
-    # Post review
+    click.echo("📤 发布审查结果到 GitHub...")
     post_result = await gh.post_review(owner, repo, pull_number, draft)
+    click.echo("✅ 已发布！")
     return {
         "status": "posted",
         "review_id": post_result.get("id"),

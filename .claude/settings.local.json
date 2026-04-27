@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git init *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(pip install *)",
+      "Bash(python -c \"import pr_review; print\\(pr_review.__version__\\)\")",
+      "Bash(git rm *)",
+      "Bash(python -c \"import pr_review; print\\('Version:', pr_review.__version__\\)\")",
+      "Bash(python -c \"from pr_review.agents import BaseAgent; print\\('OK'\\)\")",
+      "Bash(python -c \"from pr_review.agents import BaseAgent, SecurityAgent, LogicAgent, StyleAgent; print\\('imports OK'\\)\")",
+      "Bash(python -c \"import pr_review; print\\(pr_review.__version__\\); from pr_review.agents import BaseAgent, SecurityAgent, LogicAgent, StyleAgent; print\\('All imports OK'\\)\")",
+      "Bash(python -c \"import pr_review.agents; print\\(pr_review.agents.__all__\\)\")",
+      "Bash(python -m pytest tests/test_models.py -v)",
+      "Bash(pytest tests/test_models.py -v)",
+      "Bash(pytest tests/test_config.py -v)",
+      "Bash(python -c \"import tomllib; print\\('tomllib available'\\)\")",
+      "Bash(python -m pytest tests/test_config.py -v)",
+      "Bash(pip show *)",
+      "Bash(pytest tests/test_github_client.py -v)",
+      "Bash(pytest -v)",
+      "Bash(python -m pytest tests/ -v --tb=short)",
+      "Bash(python -m pytest tests/test_deepseek_client.py -v --tb=short)",
+      "Bash(python -m pytest tests/test_context.py -v --tb=short)",
+      "Bash(python -m pytest tests/agents/ -v --tb=short)",
+      "Bash(python -m pytest tests/test_orchestrator.py -v --tb=short)",
+      "Bash(python -m pytest tests/test_cli.py -v --tb=short)",
+      "Bash(python -m pytest tests/test_integration.py -v --tb=short)",
+      "Bash(python -m pytest -v --tb=short)",
+      "Bash(python -m pr_review.cli --help)",
+      "Bash(python -m pytest -q)",
+      "Bash(gh search *)",
+      "WebSearch",
+      "mcp__tavily__tavily_search",
+      "WebFetch(domain:github.com)"
+    ]
+  }
+}

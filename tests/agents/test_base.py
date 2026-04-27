@@ -29,7 +29,7 @@ def test_build_user_prompt():
     assert "test.py" in prompt
     assert "new line" in prompt
     assert "# full file" in prompt
-    assert "80% confident" in prompt
+    assert "80%" in prompt or "80％" in prompt
 
 
 def test_parse_result():

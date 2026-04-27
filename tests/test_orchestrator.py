@@ -59,10 +59,10 @@ class TestFilterInfoComments:
 class TestBuildReviewBody:
     def test_builds_valid_markdown(self):
         results = [
-            AgentResult(agent="security", summary="No issues", grade="approved", comments=[]),
-            AgentResult(agent="logic", summary="One bug", grade="needs-fix", comments=[]),
+            AgentResult(agent="security", summary="无问题", grade="approved", comments=[]),
+            AgentResult(agent="logic", summary="一个bug", grade="needs-fix", comments=[]),
         ]
         body = _build_review_body(results)
-        assert "Security" in body
-        assert "Logic" in body
-        assert "needs-fix" in body
+        assert "安全审查" in body or "Security" in body
+        assert "逻辑审查" in body or "logic" in body
+        assert "需修复" in body or "needs-fix" in body

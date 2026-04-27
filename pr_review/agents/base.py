@@ -36,17 +36,17 @@ class BaseAgent:
                 parts.append(f"Full file context:\n```\n{full}\n```\n")
 
         parts.append(
-            "\n## Instructions\n"
-            "Review the code changes above. For each issue found, respond in the following JSON format:\n"
+            "\n## 审查要求\n"
+            "根据上面的规则审查代码变更。对每个发现的问题，按以下 JSON 格式输出：\n"
             "```json\n"
-            '{"summary": "brief summary", "grade": "approved|needs-fix|needs-discussion", '
+            '{"summary": "简要总结", "grade": "approved|needs-fix|needs-discussion", '
             '"comments": [{"severity": "critical|high|medium|low|info", '
             '"path": "file/path", "line": 42, '
-            '"message": "description of the issue", '
-            '"suggestion": "how to fix it (optional)"}]}\n'
+            '"message": "问题描述（中文）", '
+            '"suggestion": "修复建议（中文）"}]}\n'
             "```\n"
-            "Only report issues where you are at least 80% confident. "
-            "Label uncertain findings as 'info' severity."
+            "只在至少 80% 确信的情况下才报告问题。"
+            "不确定的发现标记为 'info' 级别。"
         )
         return "\n".join(parts)
 

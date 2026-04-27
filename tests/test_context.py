@@ -55,4 +55,4 @@ def test_decide_strategy_per_file():
     )
     huge_content = "x" * (500_000)  # 500K chars ≈ 125K tokens
     strategy = decide_strategy([f], {"big.py": huge_content})
-    assert strategy == ReviewStrategy.PER_FILE
+    assert strategy == ReviewStrategy.TWO_PHASE

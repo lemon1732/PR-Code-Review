@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     github_token: str = ""
     github_base_url: str = "https://api.github.com"
-    deepseek_model: str = "deepseek-chat"
+    deepseek_model: str = "deepseek-v4-flash"
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

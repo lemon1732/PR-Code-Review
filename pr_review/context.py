@@ -15,7 +15,6 @@ MAX_FILE_CHARS = 200_000
 
 class ReviewStrategy(Enum):
     SINGLE_PASS = auto()
-    PER_FILE = auto()
     TWO_PHASE = auto()
 
 
@@ -33,8 +32,6 @@ def decide_strategy(files: list[FileDiff], file_contents: dict[str, str]) -> Rev
 
     if total_tokens <= CONTEXT_WINDOW_TOKENS:
         return ReviewStrategy.SINGLE_PASS
-    elif len(files) <= 20:
-        return ReviewStrategy.PER_FILE
     else:
         return ReviewStrategy.TWO_PHASE
 

@@ -308,7 +308,43 @@ async def run_review(
         "status": "posted",
         "review_id": post_result.get("id"),
         "pr": pr_info.full_name,
+        "review_body": review_body,
+        "comments": [c.model_dump() for c in all_comments],
         "agent_results": [r.model_dump() for r in final_results],
+    }
+
+
+async def post_saved_review(pr_url: str, saved_path: str) -> dict[str, Any]:
+    """Load a saved review result and post it to GitHub without re-running AI."""
+    import json
+
+    owner, repo, pull_number = parse_pr_url(pr_url)
+
+    with open(saved_path, encoding="utf-8") as f:
+        data = json.load(f)
+
+    body = data.get("review_body", "")
+    comments = data.get("comments", [])
+
+    # Convert comments back to ReviewDraft format
+    github_comments = _build_github_comments([
+        ReviewComment(**c) if isinstance(c, dict) else c
+        for c in comments
+    ])
+
+    draft = ReviewDraft(body=body, event="COMMENT", comments=github_comments)
+
+    gh = GitHubClient()
+    post_result = await gh.post_review(owner, repo, pull_number, draft)
+
+    click.echo(f"\n✅ 已从 {saved_path} 发布审查结果！")
+    click.echo(f"PR: {data.get('pr', pr_url)}")
+    click.echo(f"Review ID: {post_result.get('id')}")
+
+    return {
+        "status": "posted",
+        "review_id": post_result.get("id"),
+        "pr": data.get("pr", f"{owner}/{repo}#{pull_number}"),
     }
 
 

@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from datetime import datetime
 
 import click
 
-from pr_review.orchestrator import run_review, AGENT_NAMES
+from pr_review.orchestrator import run_review, post_saved_review, AGENT_NAMES
 
 SEVERITY_LABELS = {"critical": "严重", "high": "高", "medium": "中", "low": "低", "info": "信息"}
+
+
+def _generate_save_path(pr_url: str) -> str:
+    """Generate a unique save path from PR URL and timestamp."""
+    clean = pr_url.replace("https://", "").replace("/", "-").replace(":", "")
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return f"pr_review_{clean}_{timestamp}.json"
 
 
 @click.command()
@@ -41,6 +50,18 @@ SEVERITY_LABELS = {"critical": "严重", "high": "高", "medium": "中", "low": 
     default="",
     help="可选的项目上下文描述",
 )
+@click.option(
+    "--save",
+    is_flag=True,
+    default=False,
+    help="将审查结果保存到 JSON 文件，可用于 --from-file 重新发布",
+)
+@click.option(
+    "--from-file",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="从之前 --save 保存的 JSON 文件发布审查，不重新调用 AI",
+)
 def main(
     pr_url: str,
     agents: str,
@@ -48,12 +69,23 @@ def main(
     dry_run: bool,
     verbose: bool,
     project_context: str,
+    save: bool,
+    from_file: str | None,
 ) -> None:
     """对 GitHub PR 运行多 Agent 代码审查。
 
     PR_URL 必须是完整的 GitHub PR 链接，例如：
     https://github.com/owner/repo/pull/123
+
+    使用 --save 保存结果后，可配合 --from-file 重新发布，
+    确保 dry-run 预览的内容与正式发布完全一致。
     """
+    if from_file:
+        click.echo(f"📂 从文件加载审查结果: {from_file}")
+        result = asyncio.run(post_saved_review(pr_url, from_file))
+        click.echo(f"Review ID: {result.get('review_id')}")
+        return
+
     agent_list = [a.strip() for a in agents.split(",") if a.strip()]
 
     result = asyncio.run(
@@ -65,6 +97,19 @@ def main(
             verbose=verbose,
         )
     )
+
+    # Save result to file if requested
+    if save and result.get("status") in ("dry_run", "posted"):
+        save_path = _generate_save_path(pr_url)
+        save_data = {
+            "pr": result.get("pr", pr_url),
+            "review_body": result.get("review_body", ""),
+            "comments": result.get("comments", []),
+            "agent_results": result.get("agent_results", []),
+        }
+        with open(save_path, "w", encoding="utf-8") as f:
+            json.dump(save_data, f, ensure_ascii=False, indent=2)
+        click.echo(f"💾 已保存到: {save_path}")
 
     status = result.get("status", "unknown")
 

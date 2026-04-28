@@ -141,13 +141,12 @@ def extract_changed_functions(source: str, diff: str) -> list[FunctionInfo]:
         func = _find_enclosing_function(tree, line)
         if func is None:
             continue
-        if func.name in seen:
-            continue
-        seen.add(func.name)
-
-        # Check if inside a class, include class name prefix
         cls = _find_enclosing_class(tree, line)
         full_name = f"{cls.name}.{func.name}" if cls else func.name
+
+        if full_name in seen:
+            continue
+        seen.add(full_name)
 
         code = _get_function_source(source_lines, func)
         results.append(FunctionInfo(

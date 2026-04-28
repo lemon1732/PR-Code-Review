@@ -254,6 +254,10 @@ def build_file_context(path: str, status: str, diff: str, full_content: str) -> 
     if len(full_content) > 200_000:
         return ctx  # too large to parse efficiently
 
+    if status == "added":
+        ctx.imports = extract_imports(full_content)
+        return ctx  # diff already contains the full new file, skip function extraction
+
     changed_funcs = extract_changed_functions(full_content, diff)
     ctx.changed_functions = changed_funcs
 

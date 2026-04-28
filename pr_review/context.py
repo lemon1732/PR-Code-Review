@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from enum import auto, Enum
-from pathlib import Path
-
+from pr_review.analysis.ast_utils import build_file_context, format_context_for_prompt
 from pr_review.github_client import GitHubClient
 from pr_review.models import FileDiff, PRInfo
 
@@ -10,73 +8,19 @@ CHARS_PER_TOKEN = 4
 MODEL_LIMIT_TOKENS = 128_000
 RESERVED_TOKENS = 20_000
 CONTEXT_WINDOW_TOKENS = MODEL_LIMIT_TOKENS - RESERVED_TOKENS
-CONTEXT_SURROUND_LINES = 30
 MAX_FILE_CHARS = 200_000
-
-
-class ReviewStrategy(Enum):
-    SINGLE_PASS = auto()
-    TWO_PHASE = auto()
 
 
 def estimate_token_count(text: str) -> int:
     return len(text) // CHARS_PER_TOKEN
 
 
-def decide_strategy(files: list[FileDiff], file_contents: dict[str, str]) -> ReviewStrategy:
-    total_chars = 0
-    for f in files:
-        total_chars += len(f.diff)
-        total_chars += len(file_contents.get(f.path, ""))
-
-    total_tokens = total_chars // CHARS_PER_TOKEN
-
-    if total_tokens <= CONTEXT_WINDOW_TOKENS:
-        return ReviewStrategy.SINGLE_PASS
-    else:
-        return ReviewStrategy.TWO_PHASE
-
-
-def truncate_context(text: str, max_tokens: int, diff: str = "") -> str:
-    """Truncate file context to fit within max_tokens, preserving diff-related areas."""
-    max_chars = max_tokens * CHARS_PER_TOKEN
-    if len(text) <= max_chars:
-        return text
-
-    if diff:
-        diff_lines = set()
-        for line in diff.split("\n"):
-            if line.startswith("@@ "):
-                parts = line.split(" ")
-                new_line_info = parts[2]
-                start_line = int(new_line_info.split(",")[0][1:])
-                for i in range(
-                    max(1, start_line - CONTEXT_SURROUND_LINES),
-                    start_line + CONTEXT_SURROUND_LINES + 50,
-                ):
-                    diff_lines.add(i)
-
-        lines = text.split("\n")
-        kept: list[str] = []
-        for i, line_text in enumerate(lines, 1):
-            if i in diff_lines:
-                kept.append(line_text)
-
-        result = "\n".join(kept)
-        if len(result) <= max_chars:
-            return result
-        if kept:
-            return "\n".join(kept[: max_chars // 8]) + "\n# ... (truncated)"
-
-    return text[:max_chars] + "\n# ... (truncated)"
-
-
-async def fetch_file_contexts(
+async def fetch_file_contents(
     client: GitHubClient,
     pr_info: PRInfo,
     files: list[FileDiff],
 ) -> dict[str, str]:
-    """Fetch full file content for each changed file."""
+    """Fetch raw file content for each changed file."""
     contexts: dict[str, str] = {}
     for f in files:
         if f.status == "deleted":
@@ -87,23 +31,98 @@ async def fetch_file_contexts(
                 pr_info.owner, pr_info.repo, f.path, pr_info.head_branch
             )
             if len(content) > MAX_FILE_CHARS:
-                content = truncate_context(content, MAX_FILE_CHARS // CHARS_PER_TOKEN, f.diff)
+                content = content[:MAX_FILE_CHARS] + "\n# ... (truncated)"
             contexts[f.path] = content
         except Exception:
             contexts[f.path] = ""
     return contexts
 
 
-def group_files_by_directory(files: list[FileDiff]) -> list[list[FileDiff]]:
-    """Group files by their parent directory.
+def build_review_prompt(
+    files: list[FileDiff],
+    file_contents: dict[str, str],
+    project_context: str = "",
+) -> str:
+    """Build a structured review prompt from changed files using AST analysis.
 
-    Files in the same directory are likely related, so they should be
-    reviewed together in Phase 1 to preserve cross-file context.
+    For Python files, extracts changed functions, same-file callers, and
+    import dependencies. For other files, includes the diff.
     """
-    groups: dict[str, list[FileDiff]] = {}
+    parts = ["## 变更概览\n"]
+    parts.append(f"本次 PR 共变更 {len(files)} 个文件。\n")
+
     for f in files:
-        dir_name = str(Path(f.path).parent) if Path(f.path).parent != Path(".") else "__root__"
-        if dir_name not in groups:
-            groups[dir_name] = []
-        groups[dir_name].append(f)
-    return list(groups.values())
+        raw_content = file_contents.get(f.path, "")
+        ctx = build_file_context(f.path, f.status, f.diff, raw_content)
+        parts.append(format_context_for_prompt(ctx))
+        parts.append("")
+
+    parts.append("## 审查要求")
+    parts.append(
+        "根据上面的规则审查代码变更。对每个发现的问题，按以下 JSON 格式输出：\n"
+        "```json\n"
+        '{"summary": "简要总结", "grade": "approved|needs-fix|needs-discussion", '
+        '"comments": [{"severity": "critical|high|medium|low|info", '
+        '"path": "file/path", "line": 42, '
+        '"message": "问题描述（中文）", '
+        '"suggestion": "修复建议（中文）"}]}\n'
+        "```\n"
+        "只在至少 80% 确信的情况下才报告问题。"
+        "不确定的发现标记为 'info' 级别。"
+    )
+
+    prompt = "\n".join(parts)
+
+    # Check if total tokens exceed context window
+    total_tokens = estimate_token_count(prompt)
+    if total_tokens > CONTEXT_WINDOW_TOKENS:
+        return _strip_callers(prompt, files, file_contents)
+
+    return prompt
+
+
+def _strip_callers(
+    prompt: str,
+    files: list[FileDiff],
+    file_contents: dict[str, str],
+) -> str:
+    """Fallback: rebuild prompt without caller source code to reduce size."""
+    parts = ["## 变更概览\n"]
+    parts.append(f"本次 PR 共变更 {len(files)} 个文件（上下文较大，已省略调用方代码）。\n")
+
+    for f in files:
+        raw_content = file_contents.get(f.path, "")
+        ctx = build_file_context(f.path, f.status, f.diff, raw_content)
+        # Build a minimal version: diff + changed functions only
+        ctx_parts = [f"### {f.path} ({f.status})"]
+        if ctx.diff:
+            ctx_parts.append(f"```diff\n{ctx.diff[:3000]}\n```")
+        if ctx.changed_functions:
+            ctx_parts.append(f"\n**改动涉及的函数：**")
+            for func in ctx.changed_functions:
+                ctx_parts.append(f"- `{func.name}()` (L{func.start_line}-L{func.end_line}) — {len(func.code)} 字符")
+        if ctx.callers:
+            caller_names = [c.name for c in ctx.callers]
+            ctx_parts.append(f"\n**同文件调用方：** {', '.join(f'`{n}()`' for n in caller_names)}")
+        if ctx.imports:
+            internal = [i for i in ctx.imports if i.is_internal]
+            if internal:
+                names = [f"`from {i.module} import {', '.join(i.names)}`" for i in internal]
+                ctx_parts.append(f"**内部引用：** {'; '.join(names)}")
+        parts.append("\n".join(ctx_parts))
+        parts.append("")
+
+    parts.append("## 审查要求")
+    parts.append(
+        "根据上面的规则审查代码变更。对每个发现的问题，按以下 JSON 格式输出：\n"
+        "```json\n"
+        '{"summary": "简要总结", "grade": "approved|needs-fix|needs-discussion", '
+        '"comments": [{"severity": "critical|high|medium|low|info", '
+        '"path": "file/path", "line": 42, '
+        '"message": "问题描述（中文）", '
+        '"suggestion": "修复建议（中文）"}]}\n'
+        "```\n"
+        "只在至少 80% 确信的情况下才报告问题。"
+        "不确定的发现标记为 'info' 级别。"
+    )
+    return "\n".join(parts)

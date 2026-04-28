@@ -1,10 +1,4 @@
-from pr_review.context import (
-    estimate_token_count,
-    decide_strategy,
-    group_files_by_directory,
-    ReviewStrategy,
-    truncate_context,
-)
+from pr_review.context import estimate_token_count, build_review_prompt
 from pr_review.models import FileDiff
 
 
@@ -14,59 +8,65 @@ def test_estimate_token_count():
     assert tokens == 300  # 1200 / 4
 
 
-def test_truncate_context_within_limit():
-    text = "a" * 100
-    result = truncate_context(text, 100)
-    assert result == text
-
-
-def test_truncate_context_exceeds_limit_no_diff():
-    text = "hello world\n" * 1000  # 12000 chars
-    result = truncate_context(text, 10)  # only 40 chars allowed
-    assert len(result) < 200
-    assert result.endswith("(truncated)")
-
-
-def test_truncate_context_preserves_diff_lines():
-    text = "\n".join(f"line {i}" for i in range(1, 101))
-    diff = "@@ -1,3 +50,5 @@"
-    result = truncate_context(text, 100, diff=diff)
-    assert "line 50" in result
-
-
-def test_decide_strategy_single_pass():
-    file_content = ("a" * 1000)
-    f = FileDiff(
-        path="a.py", status="modified",
-        additions=1, deletions=0,
-        diff="@@ -1 +1 @@\n-old\n+new",
-        contents_url="",
-    )
-    strategy = decide_strategy([f], {"a.py": file_content})
-    assert strategy == ReviewStrategy.SINGLE_PASS
-
-
-def test_decide_strategy_per_file():
-    """Large total context should trigger TWO_PHASE."""
-    f = FileDiff(
-        path="big.py", status="modified",
-        additions=1, deletions=0,
-        diff="@@ -1 +1 @@\n-old\n+new",
-        contents_url="",
-    )
-    huge_content = "x" * (500_000)  # 500K chars ≈ 125K tokens
-    strategy = decide_strategy([f], {"big.py": huge_content})
-    assert strategy == ReviewStrategy.TWO_PHASE
-
-
-def test_group_files_by_directory():
+def test_build_review_prompt_basic():
     files = [
-        FileDiff(path="auth/login.py", status="added", additions=10, deletions=0, diff="@@ +1 @@", contents_url=""),
-        FileDiff(path="auth/signup.py", status="modified", additions=5, deletions=0, diff="@@ -1 +1 @@", contents_url=""),
-        FileDiff(path="config/settings.py", status="modified", additions=3, deletions=0, diff="@@ -1 +1 @@", contents_url=""),
-        FileDiff(path="README.md", status="added", additions=1, deletions=0, diff="@@ +1 @@", contents_url=""),
+        FileDiff(
+            path="app.py", status="modified",
+            additions=2, deletions=1,
+            diff="@@ -1,3 +1,4 @@\n-old\n+new\n+extra",
+            contents_url="",
+        ),
     ]
-    groups = group_files_by_directory(files)
-    assert len(groups) == 3  # auth/, config/, __root__
-    auth_group = [g for g in groups if any("auth" in f.path for f in g)]
-    assert len(auth_group[0]) == 2  # login.py + signup.py
+    contents = {"app.py": "def main():\n    pass\n"}
+    prompt = build_review_prompt(files, contents)
+    assert "app.py" in prompt
+    assert "new" in prompt
+
+
+def test_build_review_prompt_deleted_file():
+    files = [
+        FileDiff(
+            path="removed.py", status="deleted",
+            additions=0, deletions=10,
+            diff="@@ -1,10 +0,0 @@\n-old code",
+            contents_url="",
+        ),
+    ]
+    contents = {"removed.py": ""}
+    prompt = build_review_prompt(files, contents)
+    assert "removed.py" in prompt
+    assert "删除" in prompt
+
+
+def test_build_review_prompt_python_with_changed_function():
+    source = (
+        "import os\n\ndef greet(name):\n    return f'Hello {name}'\n\n"
+        "def main():\n    print(greet('World'))\n"
+    )
+    files = [
+        FileDiff(
+            path="greet.py", status="modified",
+            additions=1, deletions=1,
+            diff="@@ -2,3 +2,3 @@\n def greet(name):\n-    return f'Hi {name}'\n+    return f'Hello {name}'",
+            contents_url="",
+        ),
+    ]
+    contents = {"greet.py": source}
+    prompt = build_review_prompt(files, contents)
+    assert "greet" in prompt
+    assert "main" in prompt  # caller should be found
+
+
+def test_build_review_prompt_non_python():
+    files = [
+        FileDiff(
+            path="README.md", status="modified",
+            additions=1, deletions=0,
+            diff="@@ -1 +1 @@\n-# Old\n+# New",
+            contents_url="",
+        ),
+    ]
+    contents = {"README.md": "# New Title\n\nContent"}
+    prompt = build_review_prompt(files, contents)
+    assert "README.md" in prompt
+    assert "New" in prompt

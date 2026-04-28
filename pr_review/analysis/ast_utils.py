@@ -33,6 +33,7 @@ class FileContext:
     path: str
     status: str
     diff: str
+    full_content: str = ""
     changed_functions: list[FunctionInfo] = field(default_factory=list)
     callers: list[CallerInfo] = field(default_factory=list)
     imports: list[ImportInfo] = field(default_factory=list)
@@ -246,7 +247,7 @@ def build_file_context(path: str, status: str, diff: str, full_content: str) -> 
     For non-Python files or files where AST parsing fails, returns a
     FileContext with only diff info and no structured analysis.
     """
-    ctx = FileContext(path=path, status=status, diff=diff)
+    ctx = FileContext(path=path, status=status, diff=diff, full_content=full_content)
 
     if not _is_python_file(path) or not full_content or status == "deleted":
         return ctx
@@ -279,10 +280,19 @@ def format_context_for_prompt(ctx: FileContext) -> str:
 
     parts.append(f"### {ctx.path} ({ctx.status})")
 
+    is_python = _is_python_file(ctx.path)
+
     # Diff
     if ctx.diff:
-        ctx_limit = min(len(ctx.diff), 3000)
-        parts.append(f"```diff\n{ctx.diff[:ctx_limit]}\n```")
+        diff_limit = 8000 if is_python else len(ctx.diff)
+        parts.append(f"```diff\n{ctx.diff[:diff_limit]}\n```")
+
+    # Non-Python files: include full content (AST analysis doesn't apply)
+    if not is_python and ctx.full_content:
+        content_limit = min(len(ctx.full_content), 15000)
+        parts.append(f"\n**完整文件内容：**")
+        suffix = "html" if ctx.path.endswith(".html") else ""
+        parts.append(f"```{suffix}\n{ctx.full_content[:content_limit]}\n```")
 
     # Changed functions with full source
     if ctx.changed_functions:

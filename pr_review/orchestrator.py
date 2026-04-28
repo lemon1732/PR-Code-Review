@@ -81,6 +81,7 @@ async def run_review(
     action: str = "COMMENT",
     dry_run: bool = False,
     verbose: bool = False,
+    debug: bool = False,
 ) -> dict[str, Any]:
     if agents is None:
         agents = ["security", "logic", "style"]
@@ -126,7 +127,7 @@ async def run_review(
     click.echo(f"🤖 启动 Agent: {' / '.join(agent_names_cn)}")
 
     tasks = [
-        agent.review_with_prompt(review_prompt, project_ctx)
+        agent.review_with_prompt(review_prompt, project_ctx, debug=debug)
         for agent in selected
     ]
     raw_results: list[AgentResult | BaseException] = await asyncio.gather(*tasks, return_exceptions=True)

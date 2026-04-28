@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 from typing import Any
+
+import click
 
 from pr_review.deepseek_client import DeepSeekClient
 from pr_review.models import AgentResult, ReviewComment
@@ -38,11 +41,36 @@ class BaseAgent:
         self,
         prompt: str,
         project_context: str = "",
+        debug: bool = False,
     ) -> AgentResult:
         """Run review using a pre-built context prompt."""
+        system_prompt = self.build_system_prompt(project_context)
         messages = [
-            {"role": "system", "content": self.build_system_prompt(project_context)},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ]
+
+        if debug:
+            click.secho(f"\n{'='*60}", fg="cyan")
+            click.secho(f"🔧 [{self.name}] 系统提示词:", fg="cyan", bold=True)
+            click.secho(f"{'='*60}", fg="cyan")
+            click.echo(system_prompt[:3000])
+            if len(system_prompt) > 3000:
+                click.secho(f"\n... (共 {len(system_prompt)} 字符，已截断)")
+            click.secho(f"\n{'='*60}", fg="yellow")
+            click.secho(f"📥 [{self.name}] 用户输入:", fg="yellow", bold=True)
+            click.secho(f"{'='*60}", fg="yellow")
+            click.echo(prompt[:5000])
+            if len(prompt) > 5000:
+                click.secho(f"\n... (共 {len(prompt)} 字符，已截断)")
+
         raw = await self.client.chat_completion(messages)
+
+        if debug:
+            click.secho(f"\n{'='*60}", fg="green")
+            click.secho(f"📤 [{self.name}] 模型输出:", fg="green", bold=True)
+            click.secho(f"{'='*60}", fg="green")
+            click.echo(json.dumps(raw, ensure_ascii=False, indent=2))
+            click.secho(f"{'='*60}\n", fg="cyan")
+
         return self.parse_result(raw)

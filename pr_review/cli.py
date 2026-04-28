@@ -62,6 +62,12 @@ def _generate_save_path(pr_url: str) -> str:
     default=None,
     help="从之前 --save 保存的 JSON 文件发布审查，不重新调用 AI",
 )
+@click.option(
+    "--debug",
+    is_flag=True,
+    default=False,
+    help="打印每个 Agent 的输入和输出",
+)
 def main(
     pr_url: str,
     agents: str,
@@ -71,6 +77,7 @@ def main(
     project_context: str,
     save: bool,
     from_file: str | None,
+    debug: bool,
 ) -> None:
     """对 GitHub PR 运行多 Agent 代码审查。
 
@@ -95,6 +102,7 @@ def main(
             action=action,
             dry_run=dry_run,
             verbose=verbose,
+            debug=debug,
         )
     )
 

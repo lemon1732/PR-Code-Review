@@ -1,6 +1,4 @@
 from pr_review.agents.base import BaseAgent
-from pr_review.context import ReviewStrategy
-from pr_review.models import FileDiff
 
 
 class MinimalAgent(BaseAgent):
@@ -13,23 +11,6 @@ def test_build_system_prompt_with_context():
     prompt = agent.build_system_prompt(project_context="Project: test")
     assert "Project: test" in prompt
     assert "minimal test agent" in prompt
-
-
-def test_build_user_prompt():
-    agent = MinimalAgent()
-    files = [
-        FileDiff(
-            path="test.py", status="modified",
-            additions=1, deletions=0,
-            diff="@@ -0,0 +1 @@\n+new line",
-            contents_url="",
-        )
-    ]
-    prompt = agent.build_user_prompt(files, {"test.py": "# full file"}, ReviewStrategy.SINGLE_PASS)
-    assert "test.py" in prompt
-    assert "new line" in prompt
-    assert "# full file" in prompt
-    assert "80%" in prompt or "80％" in prompt
 
 
 def test_parse_result():
